@@ -88,5 +88,5 @@ jobs:
           # 변경사항이 있을 때만 커밋 (불필요한 커밋 방지)
           git diff --staged --quiet || \
             git commit -m "ci: update image tag to ${{ needs.ci.outputs.full_image }}"
-          git pull --rebase origin main
+          git pull --rebase origin main # 최신 main 반영
           git push origin main
