@@ -30,7 +30,7 @@ spec:
       containers:
         # 메인 앱 컨테이너
         - name: sk009-fastapi-ml-serving
-          image: FULL_IMAGE_PLACEHOLDER   # CI에서 sed로 치환됨
+          image: amdp-registry.skala-ai.com/skala26a-ai1/sk009-fastapi-ml-serving-argocd:5ca7f75   # CI에서 sed로 치환됨
           imagePullPolicy: Always
           ports:
             - containerPort: 8000
