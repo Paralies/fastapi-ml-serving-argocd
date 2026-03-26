@@ -1,27 +1,28 @@
-# fastapi-ml-serving
+# fastapi-ml-serving-argocd
 
-FastAPI 기반 ML 모델 서빙 실습 애플리케이션.
-텍스트 감정 분류 API를 제공하며, GitHub Actions CI/CD를 통해 Harbor 레지스트리로 이미지를 빌드·푸시하고 EKS에 자동 배포합니다.
+FastAPI 기반 텍스트 감정 분류 ML 서빙 애플리케이션.
+GitHub Actions CI + ArgoCD GitOps를 통해 Harbor 레지스트리에 이미지를 빌드·푸시하고 EKS에 자동 배포합니다.
 
 ---
 
 ## 📁 프로젝트 구조
 
 ```
-fastapi-ml-serving/
+fastapi-ml-serving-argocd/
 ├── app/
-│   ├── __init__.py
-│   ├── main.py           # FastAPI 앱 진입점, 엔드포인트 정의
-│   ├── schemas.py        # Pydantic 요청/응답 모델
-│   └── model.py          # 감정 분류 모델 로직 (Mock)
+│   ├── main.py                  # FastAPI 엔드포인트
+│   ├── schemas.py               # Pydantic 요청/응답 모델
+│   └── model.py                 # 감정 분류 모델 (Mock)
 ├── manifests/
-│   ├── deployment.yaml       # K8s Deployment (앱 + Fluentd 사이드카)
-│   ├── service.yaml          # K8s Service (ClusterIP)
-│   └── configmap-fluentd.yaml  # Fluentd 설정
-├── .github/
-│   └── workflows/
-│       └── ci-cd.yml     # GitHub Actions CI/CD 파이프라인
-├── Dockerfile            # Multi-stage 빌드
+│   ├── deployment.yaml          # Deployment (앱 + Fluentd 사이드카)
+│   ├── service.yaml             # Service (ClusterIP)
+│   ├── ingress.yaml             # Ingress (Nginx, 호스트 기반)
+│   ├── configmap-fluentd.yaml   # Fluentd 설정
+│   ├── pvc.yaml                 # PVC (Fluentd 로그 영구 저장)
+│   └── argocd-app.yaml          # ArgoCD Application 정의
+├── .github/workflows/
+│   └── ci.yml                   # GitHub Actions CI 파이프라인
+├── Dockerfile                   # Multi-stage 빌드
 ├── requirements.txt
 └── README.md
 ```
@@ -40,52 +41,55 @@ fastapi-ml-serving/
 
 지원 감정 레이블: `joy` · `sadness` · `anger` · `fear` · `surprise` · `neutral`
 
+Swagger UI: `http://ingress.sk009.project.skala-ai.com/docs`
+
 ---
 
 ## 🛠️ 로컬 실행
 
-### 일반 실행
-
 ```bash
 pip install -r requirements.txt
 uvicorn app.main:app --reload
+# → http://localhost:8000/docs
 ```
 
-Swagger UI: http://localhost:8000/docs
-
-### Docker 실행
-
 ```bash
+# Docker로 실행
 docker build -t fastapi-ml-serving .
 docker run -p 8000:8000 fastapi-ml-serving
 ```
 
 ---
 
-## 🔄 CI/CD 파이프라인
+## 🔄 CI/CD — GitHub Actions + ArgoCD GitOps
 
-### 흐름
+### 전체 흐름
 
 ```
 Push to main
     │
-    ├─ [ci]  이미지 빌드 → Harbor Push (short SHA 태그 + latest)
-    │         └─ PR이면 여기서 종료
+    ├─ [ci job]
+    │    이미지 빌드 → Harbor Push (short SHA 태그 + latest)
+    │    └─ PR이면 push: false (빌드 검증만)
     │
-    └─ [cd]  EKS 배포 (push / workflow_dispatch 이벤트만)
-              ├─ ConfigMap apply  (Fluentd 설정)
-              ├─ Deployment apply (이미지 태그 sed 치환 후 apply)
-              ├─ Service apply
-              └─ rollout status 대기 (최대 300초)
+    └─ [update-manifest job]
+         deployment.yaml 이미지 태그 sed 치환
+         → Git 커밋 & Push
+         → ArgoCD 감지 (3분 polling)
+         → EKS skala3-ai1 자동 배포
 ```
 
-### 트리거
+### 이미지 태그 치환 방식
 
-| 이벤트 | ci job | cd job |
-|---|---|---|
-| `push` to main | ✅ | ✅ |
-| `pull_request` to main | ✅ | ❌ |
-| `workflow_dispatch` | ✅ | ✅ |
+`deployment.yaml`에 `FULL_IMAGE_PLACEHOLDER`를 자리표시자로 작성해두고, CI에서 `sed`로 실제 이미지 태그로 교체 후 Git에 커밋합니다.
+
+```bash
+# 최초 실행
+sed -i "s|FULL_IMAGE_PLACEHOLDER|${FULL_IMAGE}|g" manifests/deployment.yaml
+
+# 2회차 이후 (기존 태그 교체)
+sed -i "s|.../sk009-fastapi-ml-serving-argocd:.*|${FULL_IMAGE}|g" manifests/deployment.yaml
+```
 
 ### GitHub Settings 등록 항목
 
@@ -94,85 +98,63 @@ Push to main
 | 키 | 예시 값 |
 |---|---|
 | `HARBOR_REGISTRY` | `harbor.example.com` |
-| `HARBOR_PROJECT` | `skala` |
-| `IMAGE_NAME` | `fastapi-ml-serving` |
-| `AWS_REGION` | `ap-northeast-2` |
-| `EKS_CLUSTER_NAME` | `my-eks-cluster` |
-| `K8S_NAMESPACE` | `skala3-ai1` |
+| `HARBOR_PROJECT` | `skala26a-ai1` |
+| `IMAGE_NAME` | `sk009-fastapi-ml-serving-argocd` |
 
 **Secrets** (`Settings > Secrets and variables > Actions > Secrets`)
 
 | 키 | 설명 |
 |---|---|
-| `HARBOR_USERNAME` | Harbor Robot Account 이름 (`robot$이름`) |
+| `HARBOR_USERNAME` | Harbor Robot Account (`robot$이름`) |
 | `HARBOR_PASSWORD` | Harbor Robot Account 토큰 |
-| `AWS_ACCESS_KEY_ID` | EKS 접근용 IAM Access Key |
-| `AWS_SECRET_ACCESS_KEY` | EKS 접근용 IAM Secret Key |
 
 ---
 
 ## ☸️ Kubernetes 구성
 
-### Deployment
-
-- **Namespace:** `skala3-ai1`
-- **Replicas:** 2
-- **이미지 태그:** CI에서 `FULL_IMAGE_PLACEHOLDER`를 short SHA로 `sed` 치환
-- **Harbor 프로젝트:** Public 설정 → `imagePullSecrets` 불필요
-
-#### Pod 내부 구조
+### Pod 구조
 
 ```
-Pod
-├── [컨테이너] fastapi-ml-serving   ← 앱 서버 :8000
+Pod (sk009-fastapi-ml-serving)
+├── [컨테이너] sk009-fastapi-ml-serving   ← 앱 서버 :8000
 │       └── /var/log/app/ 로그 write (emptyDir 공유)
-└── [사이드카] fluentd              ← /var/log/app/*.log tail → stdout
+└── [사이드카]  sk009-fluentd             ← /var/log/app/*.log tail → stdout
+        └── /var/log/fluentd/ (PVC 마운트 — 로그 영구 저장)
 ```
 
-#### 헬스체크
+### 주요 설정
 
-`/health` 엔드포인트를 liveness / readiness probe로 활용합니다.
+| 항목 | 값 |
+|---|---|
+| Namespace | `skala3-ai1` |
+| Replicas | `1` |
+| Service | ClusterIP (80 → 8000) |
+| Ingress | `ingress.sk009.project.skala-ai.com` |
+| Deploy Strategy | `Recreate` (EBS RWO 충돌 방지) |
+| PVC StorageClass | `gp3` (1Gi) |
+| fsGroup | `1000` (Fluentd 쓰기 권한) |
+
+### ArgoCD Application
 
 ```yaml
-livenessProbe:
-  httpGet:
-    path: /health
-    port: 8000
-  initialDelaySeconds: 10
-  periodSeconds: 15
-readinessProbe:
-  httpGet:
-    path: /health
-    port: 8000
-  initialDelaySeconds: 5
-  periodSeconds: 10
+spec:
+  source:
+    repoURL: https://github.com/Paralies/fastapi-ml-serving-argocd.git
+    targetRevision: main
+    path: manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: skala3-ai1
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
 ```
 
-### Service
+ArgoCD Application 등록:
 
-- **Type:** `ClusterIP`
-- **Port:** `80` → `8000` (targetPort)
-
-### Fluentd 사이드카
-
-앱 컨테이너와 `emptyDir` 볼륨을 공유하여 로그를 수집합니다.
-`configmap-fluentd.yaml`에 정의된 설정을 `/fluentd/etc/fluent.conf`로 마운트합니다.
-
-현재는 `stdout` 출력이며, 운영 환경에서는 아래처럼 교체 가능합니다.
-
-```
-stdout → Elasticsearch / S3 / CloudWatch 등
-```
-
----
-
-## 🐳 Dockerfile
-
-Multi-stage 빌드로 이미지 크기를 최소화합니다.
-
-```
-Stage 1 (builder): pip install → /install
-Stage 2 (runtime): /install 복사 + 소스 복사 + appuser로 실행
+```bash
+kubectl apply -f manifests/argocd-app.yaml
 ```
 
 ---
@@ -193,4 +175,4 @@ outputs = self.model(**inputs)
 scores = torch.softmax(outputs.logits, dim=-1)
 ```
 
-`requirements.txt`에 `transformers`, `torch` 추가 후 Dockerfile 재빌드하면 됩니다.
+`requirements.txt`에 `transformers`, `torch` 추가 후 재빌드하면 됩니다.
