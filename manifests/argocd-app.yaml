@@ -1,0 +1,28 @@
+# kubectl apply -f manifests/argocd-app.yaml
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sk009-fastapi-ml-serving
+  namespace: argocd
+  labels:
+    app: sk009-fastapi-ml-serving
+spec:
+  project: default
+
+  source:
+    repoURL: https://github.com/Paralies/fastapi-ml-serving-argocd.git
+    targetRevision: main
+    path: manifests        # 이 폴더 아래 yaml 전체를 감시
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: skala3-ai1
+
+  syncPolicy:
+    automated:
+      prune: true          # Git에서 삭제된 리소스 클러스터에서도 제거
+      selfHeal: true       # 클러스터 상태가 Git과 다르면 자동 복구
+    syncOptions:
+      - CreateNamespace=false   # skala3-ai1 이미 존재
+      - ApplyOutOfSyncOnly=true # 변경된 리소스만 apply (속도 최적화)
