@@ -30,7 +30,7 @@ spec:
       containers:
         # 메인 앱 컨테이너
         - name: sk009-fastapi-ml-serving
-          image: amdp-registry.skala-ai.com/skala26a-ai1/sk009-fastapi-ml-serving-argocd:b7d13f1
+          image: amdp-registry.skala-ai.com/skala26a-ai1/sk009-fastapi-ml-serving-argocd:e89f176
           imagePullPolicy: Always
           ports:
             - containerPort: 8000
